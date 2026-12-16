@@ -44,3 +44,15 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **Why a lock variable or a second check does not work:** A second check reads the same stale number, because every request can read before any of them writes; checking twice only makes the gap smaller, not gone. A lock variable lives in one Node process, so a second server process (or a script writing to the same database) never sees it, and a forgotten unlock after an error blocks every later booking.
 - **What was wrong (or "nothing"):** If saving the booking failed after the seat was taken, the seat stayed taken forever; added a `releaseSeats` in a `catch`. I checked that the test fails without the fix by putting the Build 4 lines back: all 4 oversell tests failed, then passed again with the fix. Known gap for Build 8: two cancel requests at the same moment could both pass the status check (refunds must release seats exactly once).
 
+
+## Build 8 — Refunds, Waitlist, Expiry & Controllable Clock
+
+- **What was asked:** Implement `src/lib/clock.js`, `src/domain/refundPolicy.js` (100% >= 7d, 50% >= 2d, 0% < 2d, `EVENT_STARTED` if past start), paid booking cancellation with refund & single seat release, `src/services/waitlistService.js`, and `src/jobs/maintenance.js`.
+- **What came back:** Pure refund policy with `Math.floor`, controllable clock, waitlist FIFO service, and maintenance job.
+- **What was wrong & fixed:** `refundPolicy.js` initially imported `AppError` instead of `DomainError`, and `bookingService.js` called `findEventById` instead of `repository.findEvent`. Both were caught by `node --test` and fixed.
+
+## Build 9 — Signed QR Check-in, Security Headers, Rate Limiting & CI
+
+- **What was asked:** Implement `src/lib/ticketToken.js` (HMAC-SHA256 + `timingSafeEqual`, no PII in payload), `src/services/checkinService.js` (staff-only, atomic check-in, duplicate/forged/cancelled rejection), `src/http/securityHeaders.js`, `src/lib/rateLimit.js`, `.github/workflows/ci.yml`, `.env.example`, and `docs/security-checklist.md`.
+- **What came back:** All modules, CI workflow, security checklist, and unit/integration tests in `test/build8-9.test.js`.
+- **What was wrong & fixed:** Nothing—all Build 9 unit tests pass.

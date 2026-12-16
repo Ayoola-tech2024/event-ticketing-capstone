@@ -6,6 +6,7 @@
 // checks and takes the seats in one atomic step (`reserveSeats`), and the
 // number of rows it changed tells us whether we won the seat.
 
+import { calculateRefund } from '../domain/refundPolicy.js';
 import { assertTransition } from '../domain/bookingStateMachine.js';
 import { DomainError } from '../domain/errors.js';
 import { newId, referenceCode } from '../domain/ids.js';
@@ -126,15 +127,40 @@ export function createBookingService({ repository, paymentGateway, now = () => n
 
     async cancel(actorId, reference) {
       const booking = await getOwnBooking(requireActor(actorId), reference);
-      assertTransition(booking.status, 'cancelled');
-      if (booking.status !== 'pending') {
-        // Cancelling a paid booking means a refund. That arrives in Build 8.
-        throw new DomainError('INVALID_STATE', 'Only unpaid bookings can be cancelled for now');
+      if (booking.status === 'pending') {
+        assertTransition(booking.status, 'cancelled');
+        await repository.releaseSeats(booking.tierId, booking.quantity);
+        const cancelled = { ...booking, status: 'cancelled', cancelledAt: now().toISOString() };
+        return toPublicBooking(await repository.updateBooking(cancelled));
       }
 
-      await repository.releaseSeats(booking.tierId, booking.quantity);
-      const cancelled = { ...booking, status: 'cancelled', cancelledAt: now().toISOString() };
-      return toPublicBooking(await repository.updateBooking(cancelled));
+      if (booking.status === 'paid') {
+        assertTransition(booking.status, 'refunded');
+        const event = await repository.findEvent(booking.eventId);
+        if (!event) {
+          throw new DomainError('NOT_FOUND', 'Event not found');
+        }
+        const { refundCents } = calculateRefund({
+          amountCents: booking.amountCents,
+          startsAt: event.startsAt,
+          now: now(),
+        });
+        if (refundCents > 0 && paymentGateway?.refund) {
+          await paymentGateway.refund({ chargeId: booking.chargeId, amountCents: refundCents });
+        }
+        await repository.releaseSeats(booking.tierId, booking.quantity);
+        const refundedAt = now().toISOString();
+        const refunded = {
+          ...booking,
+          status: 'refunded',
+          refundCents,
+          refundedAt,
+          cancelledAt: refundedAt,
+        };
+        return toPublicBooking(await repository.updateBooking(refunded));
+      }
+
+      throw new DomainError('INVALID_TRANSITION', `Cannot cancel a booking in status ${booking.status}`);
     },
   };
 }
